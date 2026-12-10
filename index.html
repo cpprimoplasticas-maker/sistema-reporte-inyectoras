@@ -435,7 +435,7 @@
         <div class="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20 p-3 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-black">Archivo Excel del turno</h3><p class="text-xs text-slate-600 dark:text-slate-300">Al iniciar el turno, carga el Excel con el historial y los operarios correspondientes. INJECTION PRO actualizará la hoja del mes y conservará las demás hojas.</p></div><button type="button" onclick="document.getElementById('assignment-template-file').click()" class="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-lg"><i class="fa-solid fa-file-arrow-up mr-1"></i>Cargar Excel del turno</button><input id="assignment-template-file" type="file" accept=".xlsx,.xls" class="hidden" onchange="importAssignmentTemplateExcel(event)"></div>
           <p id="assignment-template-status" class="text-xs text-slate-600 dark:text-slate-300">No se ha cargado un archivo para este turno. La carga se guarda en la nube cuando la sesión está conectada.</p>
-          <div class="flex flex-wrap gap-2"><button type="button" onclick="loadAssignmentTemplateForSelection(true)" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600">Recargar archivo guardado</button><button type="button" onclick="downloadAssignmentTemplateWorkbook()" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600"><i class="fa-solid fa-download mr-1"></i>Descargar Excel actualizado</button></div>
+          <div class="flex flex-wrap gap-2"><button type="button" onclick="downloadAssignmentShiftTemplateExcel()" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-emerald-400 text-emerald-800 dark:text-emerald-300"><i class="fa-solid fa-file-circle-plus mr-1"></i>Descargar formato adecuado</button><button type="button" onclick="loadAssignmentTemplateForSelection(true)" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600">Recargar archivo guardado</button><button type="button" onclick="downloadAssignmentTemplateWorkbook()" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600"><i class="fa-solid fa-download mr-1"></i>Descargar Excel actualizado</button></div>
         </div>
         <label class="block text-xs font-semibold">Máximo de máquinas por operario
           <select id="assign-max-machines" class="mt-1 w-full sm:w-48 rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"><option value="1">1 máquina</option><option value="2">2 máquinas</option><option value="3">3 máquinas</option><option value="4">4 máquinas</option><option value="5">5 máquinas</option></select>
@@ -2668,6 +2668,59 @@
       const candidates=names.filter(name=>name.toUpperCase().includes(`T${n}`)||name.toUpperCase().includes(`TURNO ${n}`));
       return candidates.find(name=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().includes(month)) || candidates[0] || null;
     }
+    function downloadAssignmentShiftTemplateExcel(){
+      if(typeof XLSX==='undefined'){showToast('No se pudo cargar el módulo de Excel. Verifica tu conexión.','error');return;}
+      const date=document.getElementById('assign-date')?.value||assignmentToday();
+      const shift=document.getElementById('assign-shift')?.value||'Turno 1';
+      const shiftNo=assignmentShiftNumber(shift), month=assignmentMonthName(date), year=String(date).slice(0,4);
+      const staff=staffList.map(getStaffCodeAndName).filter(p=>p.name).filter(p=>{
+        const savedShift=assignmentData.staffShifts?.[String(p.code||'').trim()];
+        return !savedShift || savedShift===shift;
+      });
+      const unique=[], seen=new Set();
+      staff.forEach(p=>{const key=String(p.code||p.name).trim().toLowerCase();if(!seen.has(key)){seen.add(key);unique.push(p);}});
+      const rows=[];
+      const first=['TURNO '+shiftNo,'',''];
+      const headers=['OPERARIO','CODIGO','RELEVOS'];
+      const merges=[];
+      const colWidths=[{wch:30},{wch:14},{wch:20}];
+      const dayCount=new Date(Number(year),Number(String(date).slice(5,7)),0).getDate();
+      for(let day=1;day<=dayCount;day++){
+        const iso=`${year}-${String(date).slice(5,7)}-${String(day).padStart(2,'0')}`;
+        const weekday=assignmentWeekdayName(iso);
+        const label=`${weekday} ${String(day).padStart(2,'0')}`;
+        const startCol=3+(day-1)*5;
+        first[startCol]=label;
+        merges.push({s:{r:0,c:startCol},e:{r:0,c:startCol+4}});
+        ['CODIGO ARTICULO','ARTICULO','PERSONALES','CADA HORA','MAQUINA'].forEach((h,j)=>{headers[startCol+j]=h;});
+        colWidths.push(...[14,30,15,15,16].map(wch=>({wch})));
+      }
+      rows.push(first,headers);
+      unique.forEach(person=>{
+        const row=Array(3+dayCount*5).fill('');
+        row[0]=person.name; row[1]=person.code||''; row[2]=''; rows.push(row);
+      });
+      const ws=XLSX.utils.aoa_to_sheet(rows);
+      ws['!merges']=merges; ws['!cols']=colWidths; ws['!freeze']={xSplit:3,ySplit:2,topLeftCell:'D3',activePane:'bottomRight',state:'frozen'};
+      ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:1,c:0},e:{r:Math.max(1,rows.length-1),c:2}})};
+      const wb=XLSX.utils.book_new();
+      const sheetName=`${month} T${shiftNo}`.slice(0,31);
+      XLSX.utils.book_append_sheet(wb,ws,sheetName);
+      const instructions=[
+        ['INSTRUCCIONES PARA USAR ESTE FORMATO'],
+        ['1. No cambies el texto TURNO '+shiftNo+' de la celda A1.'],
+        ['2. Conserva las columnas OPERARIO y CODIGO. Puedes completar o corregir el personal antes de cargarlo.'],
+        ['3. No elimines los bloques de fechas ni cambies sus encabezados. Cada fecha tiene cinco columnas.'],
+        ['4. Guarda el archivo en formato .xlsx y cárgalo en INJECTION PRO con el mismo turno y una fecha del mismo mes.'],
+        ['5. La aplicación escribirá los datos de las asignaciones en las cinco columnas del día correspondiente.']
+      ];
+      const wi=XLSX.utils.aoa_to_sheet(instructions); wi['!cols']=[{wch:115}];
+      XLSX.utils.book_append_sheet(wb,wi,'LEEME');
+      XLSX.writeFile(wb,`FORMATO_${shift.replace(/\s+/g,'_')}_${year}_${month}.xlsx`);
+      assignmentTemplateStatus(`Formato descargado: hoja ${sheetName} · ${unique.length} operarios incluidos · ${dayCount} días preparados.`);
+      showToast('Formato adecuado descargado. Rellénalo y luego cárgalo en INJECTION PRO.');
+    }
+
     async function importAssignmentTemplateExcel(event){
       const file=event.target.files&&event.target.files[0]; if(!file)return;
       if(typeof XLSX==='undefined'){showToast('No se pudo cargar el lector de Excel.','error');event.target.value='';return;}
