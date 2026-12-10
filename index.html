@@ -424,6 +424,7 @@
         <div id="handover-shift-summary" class="hidden rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/25 p-3 space-y-2"></div>
         <div id="paired-shift-summary" class="hidden rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/25 p-3 space-y-2"></div>
         <div id="assignment-machine-picker" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 max-h-72 overflow-y-auto p-2 rounded-xl border border-slate-200 dark:border-slate-700"></div>
+        <div id="assignment-coverage-summary" class="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20 p-3 space-y-2"></div>
         <div class="flex flex-wrap items-center justify-between gap-3"><p id="assignment-program-status" class="text-xs text-slate-500">No hay programación guardada para este turno.</p><button onclick="saveMachineProgram()" class="bg-brand-600 hover:bg-brand-500 text-white text-sm font-bold px-5 py-2.5 rounded-xl"><i class="fa-solid fa-cloud-arrow-up mr-2"></i>Guardar programación</button></div>
         <div class="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-2">
           <div><h3 class="font-black text-sm">Asignación manual de máquina</h3><p class="text-xs text-slate-500">Asigna una máquina programada a un operario específico. Si el artículo requiere dos personas, el segundo operario podrá seleccionarse por código o aleatoriamente.</p></div>
@@ -2425,6 +2426,50 @@
       const msg=data.status==='sin-articulo'?'La máquina no tiene artículo registrado.':data.status==='no-encontrado'?'El código no aparece en DATOS.xlsx.':data.status==='duplicado-inconsistente'?'El código está duplicado con datos de cálculo diferentes.':'Ciclo, cavidades o unidad de empaque en cero/sin dato.';
       return `<div class="rounded-md bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 p-2 text-[11px]"><div class="font-black text-amber-800 dark:text-amber-300">RÓTULO DE PRODUCCIÓN</div><div class="text-amber-800 dark:text-amber-200">${escapeQuick(msg)}</div></div>`;
     }
+    function getAssignmentCoverageSummary(key){
+      const program=assignmentData.programs[key];
+      if(!program) return {total:0,complete:0,pending:[],rows:[]};
+      const rows=(program.machineIds||[]).map(id=>{
+        const record=findMachineAssignmentRecord(key,id);
+        const operators=record?assignmentOperatorsForMachine(record,id):[];
+        const article=record?(record.machineArticles||{})[id]||{}:{};
+        const capacity=machineOperatorCapacity(id,article);
+        return {id,operators,capacity,complete:operators.length>=capacity,remaining:Math.max(0,capacity-operators.length)};
+      });
+      return {total:rows.length,complete:rows.filter(x=>x.complete).length,pending:rows.filter(x=>!x.complete),rows};
+    }
+    function renderAssignmentCoverageSummary(key){
+      const panel=document.getElementById('assignment-coverage-summary'); if(!panel)return;
+      const program=assignmentData.programs[key];
+      if(!program){panel.innerHTML='<p class="text-xs text-slate-600 dark:text-slate-300">Guarda primero la programación para visualizar qué máquinas ya tienen operario.</p>';return;}
+      const summary=getAssignmentCoverageSummary(key);
+      const pendingHtml=summary.pending.length?summary.pending.map(item=>`<span class="inline-flex items-center gap-1 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-bold text-amber-800 dark:text-amber-200"><i class="fa-solid fa-hourglass-half"></i>${escapeQuick(item.id)} · ${item.operators.length}/${item.capacity}</span>`).join(''):'<span class="text-xs font-bold text-emerald-700 dark:text-emerald-300">Todas las máquinas tienen completos sus cupos de operarios.</span>';
+      panel.innerHTML=`<div class="flex flex-wrap items-center justify-between gap-2"><div class="text-sm font-black text-emerald-900 dark:text-emerald-200"><i class="fa-solid fa-chart-simple mr-1"></i>Seguimiento de máquinas asignadas</div><div class="flex gap-2 text-xs font-black"><span class="rounded-lg bg-white dark:bg-slate-900 px-2 py-1 text-emerald-700">${summary.complete} completas</span><span class="rounded-lg bg-white dark:bg-slate-900 px-2 py-1 text-amber-700">${summary.pending.length} pendientes</span><span class="rounded-lg bg-white dark:bg-slate-900 px-2 py-1">${summary.total} total</span></div></div><p class="text-xs text-slate-700 dark:text-slate-300">Máquinas con operario asignado y cupos pendientes de recibir.</p><div class="flex flex-wrap gap-1.5">${pendingHtml}</div>`;
+    }
+    function assignmentMachineStatus(machineId){
+      const live=currentPlantState[machineId] || {};
+      const raw=String(live.estado || '').trim();
+      const normalized=normalizeAssignmentText(raw);
+      const status=raw || 'Sin reporte';
+      const maintenance=normalized.includes('mantenimiento') || normalized.includes('taller');
+      const active=['operativa','en montaje','cambio de color'].includes(normalized);
+      let badge='bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600';
+      let icon='fa-circle-question';
+      if(maintenance){badge='bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800';icon='fa-screwdriver-wrench';}
+      else if(active){badge='bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800';icon='fa-circle-play';}
+      else if(normalized.includes('parada')){badge='bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800';icon='fa-circle-pause';}
+      else if(normalized.includes('termino produccion')){badge='bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-950/40 dark:text-cyan-200 dark:border-cyan-800';icon='fa-circle-check';}
+      return {status,maintenance,active,badge,icon};
+    }
+    function updateAssignmentSelectionStatus(){
+      const panel=document.getElementById('assignment-machine-status-summary');
+      if(!panel)return;
+      const selected=new Set([...document.querySelectorAll('.assignment-machine-check:checked')].map(el=>el.value));
+      const activeIds=sortMachinesDescending(machinesList.filter(m=>assignmentMachineStatus(m.id).active).map(m=>m.id));
+      const pending=activeIds.filter(id=>!selected.has(id));
+      const maintenanceIds=machinesList.filter(m=>assignmentMachineStatus(m.id).maintenance).map(m=>m.id);
+      panel.innerHTML=`<div class="flex flex-wrap gap-2 text-[11px] font-black"><span class="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-1">${activeIds.length} máquina(s) activa(s)</span><span class="rounded-full bg-rose-100 text-rose-800 px-2.5 py-1">${maintenanceIds.length} en mantenimiento</span><span class="rounded-full bg-amber-100 text-amber-800 px-2.5 py-1">${pending.length} activa(s) sin seleccionar</span></div>${pending.length?`<p class="text-xs font-bold text-amber-800 dark:text-amber-300"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Revisa estas máquinas activas para no dejarlas sin asignación: ${pending.map(escapeQuick).join(', ')}</p>`:'<p class="text-xs font-bold text-emerald-700 dark:text-emerald-300"><i class="fa-solid fa-circle-check mr-1"></i>Todas las máquinas activas están seleccionadas.</p>'}<p class="text-[11px] text-slate-600 dark:text-slate-300">Las máquinas en mantenimiento/taller aparecen bloqueadas y no se pueden seleccionar.</p>`;
+    }
     function renderAssignmentModule(){
       const coord = document.getElementById('assign-coordinator');
       if(coord){
@@ -2453,17 +2498,26 @@
           }
         }
         const machineMessages=program?.machineMessages || {};
-        picker.innerHTML=sortMachinesDescending(machinesList).map(m=>{
+        const machineCards=sortMachinesDescending(machinesList).map(m=>{
+          const statusInfo=assignmentMachineStatus(m.id);
           const checked=program ? program.machineIds.includes(m.id) : false;
           const reservedInOtherShift=reserved.machines.has(m.id) && !checked;
+          const blocked=reservedInOtherShift || statusInfo.maintenance;
           const group=machineAssignmentGroup(m.id);
           const label=group==='pequeña'?'Pequeña':group==='grande'?'Grande':'Sin clasificar';
           const savedMessage=machineMessages[m.id] ?? (program?.message || '');
           const live=currentPlantState[m.id] || {}; const labelData=getProductionLabelData(m.id);
-          return `<div class="rounded-lg border ${reservedInOtherShift?'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20':'border-slate-200 dark:border-slate-700'} p-2 text-xs space-y-2"><label class="flex items-center gap-2"><input class="assignment-machine-check" type="checkbox" value="${escapeQuick(m.id)}" ${checked?'checked':''} ${reservedInOtherShift?'disabled':''}><span class="font-bold">${escapeQuick(m.id)}</span><span class="text-[10px] text-slate-500">${label}</span></label>${reservedInOtherShift?`<div class="text-[11px] font-bold text-amber-700 dark:text-amber-300"><i class="fa-solid fa-circle-exclamation mr-1"></i>Ya programada en ${escapeQuick(reserved.shift)} para esta fecha</div>`:''}<div class="text-[11px] text-slate-600 dark:text-slate-300"><b>Artículo:</b> ${escapeQuick(live.codArticulo || 'Sin artículo')}<br>${escapeQuick(live.referencia || '')}</div>${renderProductionLabelInfo(labelData)}<textarea class="assignment-machine-message w-full rounded-md border border-slate-300 dark:border-slate-600 p-2 bg-white dark:bg-slate-900" data-machine-message="${escapeQuick(m.id)}" rows="2" maxlength="500" placeholder="Mensaje opcional para ${escapeQuick(m.id)}">${escapeQuick(savedMessage)}</textarea></div>`;
-        }).join('');
+          const statusWarning=statusInfo.maintenance?'<div class="text-[11px] font-bold text-rose-700 dark:text-rose-300"><i class="fa-solid fa-ban mr-1"></i>No asignar: máquina en mantenimiento/taller</div>':(statusInfo.active&&!checked?'<div class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Máquina activa: verifica que quede incluida en la distribución</div>':'');
+          return `<div class="rounded-lg border ${statusInfo.maintenance?'border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/20':reservedInOtherShift?'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20':statusInfo.active?'border-emerald-200 dark:border-emerald-900':'border-slate-200 dark:border-slate-700'} p-2 text-xs space-y-2"><label class="flex items-center gap-2"><input class="assignment-machine-check" type="checkbox" value="${escapeQuick(m.id)}" onchange="updateAssignmentSelectionStatus()" ${checked&&!statusInfo.maintenance?'checked':''} ${blocked?'disabled':''}><span class="font-bold">${escapeQuick(m.id)}</span><span class="text-[10px] text-slate-500">${label}</span></label><div><span class="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-black ${statusInfo.badge}"><i class="fa-solid ${statusInfo.icon}"></i>Estado: ${escapeQuick(statusInfo.status)}</span></div>${statusWarning}${reservedInOtherShift?`<div class="text-[11px] font-bold text-amber-700 dark:text-amber-300"><i class="fa-solid fa-circle-exclamation mr-1"></i>Ya programada en ${escapeQuick(reserved.shift)} para esta fecha</div>`:''}<div class="text-[11px] text-slate-600 dark:text-slate-300"><b>Artículo:</b> ${escapeQuick(live.codArticulo || 'Sin artículo')}<br>${escapeQuick(live.referencia || '')}</div>${renderProductionLabelInfo(labelData)}${statusInfo.maintenance?'':`<textarea class="assignment-machine-message w-full rounded-md border border-slate-300 dark:border-slate-600 p-2 bg-white dark:bg-slate-900" data-machine-message="${escapeQuick(m.id)}" rows="2" maxlength="500" placeholder="Mensaje opcional para ${escapeQuick(m.id)}">${escapeQuick(savedMessage)}</textarea>`}</div>`;
+        });
+        const activeIds=sortMachinesDescending(machinesList.filter(m=>assignmentMachineStatus(m.id).active).map(m=>m.id));
+        const activeNotSelected=activeIds.filter(id=>!(program?.machineIds||[]).includes(id));
+        const maintenanceIds=sortMachinesDescending(machinesList.filter(m=>assignmentMachineStatus(m.id).maintenance).map(m=>m.id));
+        picker.innerHTML=`<div id="assignment-machine-status-summary" class="col-span-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2"></div>${machineCards.join('')}`;
+        updateAssignmentSelectionStatus();
         const status=document.getElementById('assignment-program-status');
         if(status) status.textContent=program?`Programación guardada: ${program.machineIds.length} máquinas · máximo ${program.maxMachines} por operario · ${program.coordinator}`:'No hay programación guardada para este turno.';
+        renderAssignmentCoverageSummary(key);
         const maxField=document.getElementById('assign-max-machines');
         if(maxField && program) maxField.value=String(program.maxMachines || 1);
       }
@@ -2494,6 +2548,8 @@
       });
       if(!coordinator){showToast('Selecciona el coordinador responsable.','error');return;}
       if(!machineIds.length){showToast('Selecciona al menos una máquina.','error');return;}
+      const maintenanceSelected=machineIds.filter(id=>assignmentMachineStatus(id).maintenance);
+      if(maintenanceSelected.length){showToast(`No puedes asignar operarios a máquinas en mantenimiento/taller: ${maintenanceSelected.join(', ')}.`,'error');renderAssignmentModule();return;}
       const unclassified=machineIds.filter(id=>machineAssignmentGroup(id)==='sin-clasificar');
       if(unclassified.length){showToast('Hay máquinas entre 501 y 649 o sin número; no se pueden clasificar. Retíralas de la programación.','error');return;}
       const key=assignmentShiftKey(date,shift);
@@ -2576,7 +2632,7 @@
       if(!newMachineIds.length&&!joined.length){result.innerHTML='<p class="text-rose-700 font-bold">No fue posible completar una asignación. Consulta con el coordinador.</p>';return;}
       persistAssignmentData(); renderAssignmentHistory(); renderAssignmentModule();
       const allAssigned=[...newMachineIds,...joined];
-      result.innerHTML=`<div class="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-black"><i class="fa-solid fa-circle-check"></i> Asignación realizada</div><p class="mt-2 text-sm font-semibold">${escapeQuick(staff.name)} · Código ${escapeQuick(staff.code)}</p><div class="mt-3 space-y-2">${allAssigned.map(id=>{const rec=findMachineAssignmentRecord(key,id);const ops=rec?assignmentOperatorsForMachine(rec,id):[];const art=(rec?.machineArticles||{})[id]||{};const capacity=machineOperatorCapacity(id,art);const message=String((program.machineMessages||{})[id] || program.message || '').trim();return `<div class="rounded-lg bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800 p-3"><div class="flex justify-between gap-2"><b class="text-lg">Máquina ${escapeQuick(id)}</b><span class="text-xs font-bold ${ops.length>=capacity?'text-emerald-700':'text-amber-700'}">${ops.length}/${capacity} operarios</span></div><div class="text-xs mt-1">${ops.map(op=>escapeQuick(op.name)+' ('+escapeQuick(op.code)+')').join(' · ')}</div>${capacity===2&&ops.length<2?'<p class="text-xs text-amber-700 mt-1 font-semibold">Falta un operario. Otro compañero debe ingresar su propio código.</p>':''}<div class="text-xs text-slate-500 mt-1">${escapeQuick(art.referencia||art.codArticulo||'Artículo sin referencia')}</div>${message?`<div class="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-2"><div class="text-[10px] font-black uppercase tracking-wide text-amber-800 dark:text-amber-300"><i class="fa-solid fa-message mr-1"></i>Mensaje del coordinador</div><p class="mt-1 text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap">${escapeQuick(message)}</p></div>`:''}</div>`;}).join('')}</div><p class="text-xs mt-3 text-slate-600 dark:text-slate-300">Turno: ${escapeQuick(shift)} · Fecha: ${escapeQuick(date)}</p>`;
+      result.innerHTML=`<div class="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-black"><i class="fa-solid fa-circle-check"></i> Asignación realizada</div><p class="mt-2 text-sm font-semibold">${escapeQuick(staff.name)} · Código ${escapeQuick(staff.code)}</p><div class="mt-3 space-y-2">${allAssigned.map(id=>{const rec=findMachineAssignmentRecord(key,id);const ops=rec?assignmentOperatorsForMachine(rec,id):[];const art=(rec?.machineArticles||{})[id]||{};const capacity=machineOperatorCapacity(id,art);const message=String((program.machineMessages||{})[id] || program.message || '').trim();return `<div class="rounded-lg bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800 p-3"><div class="flex justify-between gap-2"><b class="text-lg">Máquina ${escapeQuick(id)}</b><span class="text-xs font-bold ${ops.length>=capacity?'text-emerald-700':'text-amber-700'}">${ops.length}/${capacity} operarios</span></div><div class="text-xs mt-1">${ops.map(op=>escapeQuick(op.name)+' ('+escapeQuick(op.code)+')').join(' · ')}</div>${capacity===2&&ops.length<2?'<p class="text-xs text-amber-700 mt-1 font-semibold">Falta un operario. Otro compañero debe ingresar su propio código.</p>':''}<div class="text-xs text-slate-500 mt-1">${escapeQuick(art.referencia||art.codArticulo||'Artículo sin referencia')}</div>${message?`<div class="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-2"><div class="text-[10px] font-black uppercase tracking-wide text-amber-800 dark:text-amber-300"><i class="fa-solid fa-message mr-1"></i>Mensaje del coordinador</div><p class="mt-1 text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap">${escapeQuick(message)}</p></div>`:''}</div>`;}).join('')}</div>${(()=>{const coverage=getAssignmentCoverageSummary(key);const pending=coverage.pending;return pending.length?`<div class="mt-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3"><p class="text-sm font-black text-amber-900 dark:text-amber-200"><i class="fa-solid fa-bell mr-1"></i>Atención: todavía faltan máquinas por recibir operario</p><p class="text-xs mt-1 text-amber-800 dark:text-amber-200">${pending.length} máquina(s) siguen pendientes de asignación o tienen cupos incompletos:</p><div class="flex flex-wrap gap-1.5 mt-2">${pending.map(x=>`<span class="rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 px-2 py-1 text-xs font-black">${escapeQuick(x.id)} · ${x.operators.length}/${x.capacity}</span>`).join('')}</div></div>`:`<div class="mt-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-3 text-sm font-black text-emerald-800 dark:text-emerald-200"><i class="fa-solid fa-circle-check mr-1"></i>¡Todas las máquinas programadas ya tienen sus cupos de operarios completos!</div>`;})()}<p class="text-xs mt-3 text-slate-600 dark:text-slate-300">Turno: ${escapeQuick(shift)} · Fecha: ${escapeQuick(date)}</p>`;
       document.getElementById('assignment-operator-code').value='';
     }
     function assignMachineManually(){
