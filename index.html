@@ -2667,15 +2667,19 @@
     async function saveAssignmentWorkbookToFirestore(shift,workbook,fileName,sheetName,month){
       if(!cloudReady||!cloudDb||!isAdminUser())throw new Error('Conecta la sesión administradora para guardar el Excel compartido.');
       const bytes=XLSX.write(workbook,{bookType:'xlsx',type:'array',cellStyles:true});
+      // SheetJS puede devolver ArrayBuffer (byteLength) o Uint8Array (length).
+      const byteLength=Number(bytes?.byteLength ?? bytes?.length ?? 0);
+      if(!byteLength) throw new Error('No se pudo determinar el tamaño del Excel generado.');
       const base64=assignmentBytesToBase64(new Uint8Array(bytes));
       const chunks=[];for(let i=0;i<base64.length;i+=ASSIGNMENT_FILE_CHUNK_SIZE)chunks.push(base64.slice(i,i+ASSIGNMENT_FILE_CHUNK_SIZE));
+      if(!chunks.length) throw new Error('El Excel no generó datos para guardar.');
       const metaRef=cloudDb.collection('injectionProData').doc(assignmentTemplateDocId(shift));
       const oldSnap=await metaRef.get();const oldCount=oldSnap.exists?Number(oldSnap.data().chunkCount||0):0;
       const col=assignmentTemplateChunksCollection();
       for(let offset=0;offset<chunks.length;offset+=400){const batch=cloudDb.batch();chunks.slice(offset,offset+400).forEach((chunk,j)=>batch.set(col.doc(`assignmentTemplateChunk_${assignmentShiftNumber(shift)}_${offset+j}`),{data:chunk,index:offset+j,shift:shift,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}));await batch.commit();}
-      await metaRef.set({storageType:'firestoreChunks',chunkCount:chunks.length,fileName:fileName||`${shift}.xlsx`,sheetName:sheetName||'',month:month||'',shift,byteLength:bytes.length,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      await metaRef.set({storageType:'firestoreChunks',chunkCount:chunks.length,fileName:fileName||`${shift}.xlsx`,sheetName:sheetName||'',month:month||'',shift,byteLength,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
       if(oldCount>chunks.length){for(let offset=chunks.length;offset<oldCount;offset+=400){const batch=cloudDb.batch();for(let i=offset;i<Math.min(offset+400,oldCount);i++)batch.delete(col.doc(`assignmentTemplateChunk_${assignmentShiftNumber(shift)}_${i}`));await batch.commit();}}
-      return {chunkCount:chunks.length,byteLength:bytes.length};
+      return {chunkCount:chunks.length,byteLength};
     }
     async function readAssignmentWorkbookFromFirestore(shift,data){
       if(data.storageType!=='firestoreChunks')throw new Error('El Excel guardado usa el almacenamiento antiguo. Vuelve a cargarlo desde el coordinador para migrarlo a Firestore.');
