@@ -32,7 +32,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   
   <!-- SheetJS / XLSX for Official Excel Export & Import -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 
   <!-- Google Fonts Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -429,8 +429,13 @@
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <label class="text-xs font-semibold">Coordinador<select id="assign-coordinator" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"></select></label>
-          <label class="text-xs font-semibold">Turno<select id="assign-shift" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"><option value="Turno 1">Turno 1</option><option value="Turno 2">Turno 2</option><option value="Turno 3">Turno 3</option><option value="Turno 4">Turno 4</option><option value="Turno 5">Turno 5</option></select></label>
+          <label class="text-xs font-semibold">Turno<select id="assign-shift" onchange="loadAssignmentTemplateForSelection()" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"><option value="Turno 1">Turno 1</option><option value="Turno 2">Turno 2</option><option value="Turno 3">Turno 3</option><option value="Turno 4">Turno 4</option><option value="Turno 5">Turno 5</option></select></label>
           <label class="text-xs font-semibold">Fecha<input id="assign-date" type="date" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"></label>
+        </div>
+        <div class="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/20 p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2"><div><h3 class="text-sm font-black">Archivo Excel del turno</h3><p class="text-xs text-slate-600 dark:text-slate-300">Al iniciar el turno, carga el Excel con el historial y los operarios correspondientes. INJECTION PRO actualizará la hoja del mes y conservará las demás hojas.</p></div><button type="button" onclick="document.getElementById('assignment-template-file').click()" class="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-lg"><i class="fa-solid fa-file-arrow-up mr-1"></i>Cargar Excel del turno</button><input id="assignment-template-file" type="file" accept=".xlsx,.xls" class="hidden" onchange="importAssignmentTemplateExcel(event)"></div>
+          <p id="assignment-template-status" class="text-xs text-slate-600 dark:text-slate-300">No se ha cargado un archivo para este turno. La carga se guarda en la nube cuando la sesión está conectada.</p>
+          <div class="flex flex-wrap gap-2"><button type="button" onclick="loadAssignmentTemplateForSelection(true)" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600">Recargar archivo guardado</button><button type="button" onclick="downloadAssignmentTemplateWorkbook()" class="text-xs font-bold px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600"><i class="fa-solid fa-download mr-1"></i>Descargar Excel actualizado</button></div>
         </div>
         <label class="block text-xs font-semibold">Máximo de máquinas por operario
           <select id="assign-max-machines" class="mt-1 w-full sm:w-48 rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"><option value="1">1 máquina</option><option value="2">2 máquinas</option><option value="3">3 máquinas</option><option value="4">4 máquinas</option><option value="5">5 máquinas</option></select>
@@ -939,6 +944,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
 
   <!-- SCRIPT LÓGICA PRINCIPAL -->
   <script>
@@ -2649,10 +2655,144 @@
     function toggleAssignmentMachines(checked){
       document.querySelectorAll('.assignment-machine-check').forEach(el=>el.checked=checked);
     }
+    // Libro maestro del turno: el archivo binario se conserva en Firebase Storage,
+    // mientras Firestore guarda únicamente sus metadatos (evita superar 1 MB por documento).
+    let assignmentTemplateWorkbook=null, assignmentTemplateShift='', assignmentTemplateName='', assignmentTemplatePath='', assignmentTemplateBusy=false, assignmentTemplateSyncTimer=null;
+    function assignmentTemplateStoragePath(shift){return `assignmentTemplates/${String(shift||'').toLowerCase().replace(/[^a-z0-9]+/g,'_')}.xlsx`;}
+    function assignmentTemplateStatus(message,error=false){const el=document.getElementById('assignment-template-status');if(el){el.textContent=message;el.className='text-xs '+(error?'text-rose-600':'text-slate-600 dark:text-slate-300');}}
+    function assignmentMonthName(date){const d=new Date(String(date)+'T12:00:00');return d.toLocaleDateString('es-CO',{month:'long'}).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();}
+    function assignmentWeekdayName(date){const d=new Date(String(date)+'T12:00:00');return d.toLocaleDateString('es-CO',{weekday:'long'}).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();}
+    function assignmentShiftNumber(shift){const m=String(shift||'').match(/(\d+)/);return m?m[1]:'';}
+    function findAssignmentTemplateSheet(wb,date,shift){
+      const month=assignmentMonthName(date), n=assignmentShiftNumber(shift), names=wb.SheetNames||[];
+      const candidates=names.filter(name=>name.toUpperCase().includes(`T${n}`)||name.toUpperCase().includes(`TURNO ${n}`));
+      return candidates.find(name=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().includes(month)) || candidates[0] || null;
+    }
+    async function importAssignmentTemplateExcel(event){
+      const file=event.target.files&&event.target.files[0]; if(!file)return;
+      if(typeof XLSX==='undefined'){showToast('No se pudo cargar el lector de Excel.','error');event.target.value='';return;}
+      try{
+        const date=document.getElementById('assign-date').value||assignmentToday(), shift=document.getElementById('assign-shift').value;
+        const buffer=await file.arrayBuffer();
+        const wb=XLSX.read(buffer,{type:'array',cellStyles:true,cellDates:false});
+        const sheetName=findAssignmentTemplateSheet(wb,date,shift);
+        if(!sheetName)throw new Error(`No encontré una hoja para ${shift}. Verifica que el archivo tenga una hoja con el nombre del mes y T${assignmentShiftNumber(shift)} (por ejemplo, DICIEMBRE T3).`);
+        const ws=wb.Sheets[sheetName];
+        const sheetRows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+        const shiftHeader=sheetRows.findIndex(row=>String(row[0]||'').toUpperCase().includes(`TURNO ${assignmentShiftNumber(shift)}`));
+        if(shiftHeader<0)throw new Error(`La hoja ${sheetName} no contiene el bloque ${shift}.`);
+        assignmentTemplateWorkbook=wb; assignmentTemplateShift=shift; assignmentTemplateName=file.name; assignmentTemplatePath=assignmentTemplateStoragePath(shift);
+        const staffCount=sheetRows.slice(shiftHeader+2).filter(row=>String(row[0]||'').trim()).length;
+        if(cloudReady && cloudStorage && isAdminUser()){
+          assignmentTemplateStatus('Guardando archivo maestro en la nube…');
+          const blob=new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array',cellStyles:true})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+          await cloudStorage.ref(assignmentTemplatePath).put(blob,{contentType:blob.type});
+          await cloudDb.collection('injectionProData').doc(`assignmentTemplate_${assignmentShiftNumber(shift)}`).set({path:assignmentTemplatePath,fileName:file.name,sheetName,month:assignmentMonthName(date),shift,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+          assignmentTemplateStatus(`Archivo cargado y guardado en la nube: ${file.name} · hoja ${sheetName} · ${staffCount} filas de personal.`);
+          showToast('Formato Excel del turno guardado en la nube.');
+        }else{
+          assignmentTemplateStatus(`Archivo cargado en este equipo: ${file.name} · hoja ${sheetName}. Conecta la sesión administradora para guardarlo en la nube.`,true);
+          showToast('Excel cargado en este equipo.');
+        }
+        renderAssignmentHistory();
+      }catch(err){console.error(err);assignmentTemplateStatus(err.message||'No se pudo cargar el Excel.',true);showToast(err.message||'No se pudo cargar el Excel.','error');}
+      finally{event.target.value='';}
+    }
+    async function loadAssignmentTemplateForSelection(force=false, requestedShift=null){
+      const shift=requestedShift||document.getElementById('assign-shift')?.value||document.getElementById('operator-assign-shift')?.value||'';
+      if(!shift)return;
+      if(!force && assignmentTemplateWorkbook && assignmentTemplateShift===shift)return;
+      if(!cloudReady || !cloudStorage || !cloudDb){assignmentTemplateStatus(`Conecta la aplicación para recuperar el Excel guardado de ${shift}.`,true);return;}
+      try{
+        const meta=await cloudDb.collection('injectionProData').doc(`assignmentTemplate_${assignmentShiftNumber(shift)}`).get();
+        if(!meta.exists){assignmentTemplateStatus(`Todavía no hay un Excel guardado para ${shift}. El coordinador debe cargarlo al iniciar el turno.`);return;}
+        const data=meta.data(); assignmentTemplateStatus(`Descargando archivo maestro de ${shift}…`);
+        const url=await cloudStorage.ref(data.path).getDownloadURL(); const response=await fetch(url); if(!response.ok)throw new Error('No se pudo descargar el archivo maestro desde la nube.');
+        const buffer=await response.arrayBuffer(); assignmentTemplateWorkbook=XLSX.read(buffer,{type:'array',cellStyles:true,cellDates:false});
+        assignmentTemplateShift=shift; assignmentTemplateName=data.fileName||`${shift}.xlsx`; assignmentTemplatePath=data.path;
+        assignmentTemplateStatus(`Archivo disponible: ${assignmentTemplateName} · hoja ${data.sheetName||'del mes'} · sincronizado en la nube.`);
+      }catch(err){console.error(err);assignmentTemplateStatus('No se pudo recuperar el Excel: '+(err.message||'error de conexión'),true);}
+    }
+    function assignmentTemplateSection(ws,shift){
+      const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}), token=`TURNO ${assignmentShiftNumber(shift)}`;
+      const start=rows.findIndex(row=>String(row[0]||'').toUpperCase().includes(token)); if(start<0)return null;
+      let end=rows.length; for(let r=start+1;r<rows.length;r++){if(String(rows[r]?.[0]||'').toUpperCase().includes('TURNO ') && String(rows[r][0]).toUpperCase()!==String(rows[start][0]).toUpperCase()){end=r;break;}}
+      return {rows,start,end};
+    }
+    function applyAssignmentRecordsToWorkbook(wb,date,shift,records){
+      const sheetName=findAssignmentTemplateSheet(wb,date,shift); if(!sheetName)throw new Error(`No se encontró la hoja mensual para ${shift}.`);
+      const ws=wb.Sheets[sheetName], section=assignmentTemplateSection(ws,shift); if(!section)throw new Error(`No se encontró el bloque de ${shift} en ${sheetName}.`);
+      const {rows,start,end}=section, dayNum=String(Number(String(date).slice(8,10))), dayLabel=`${assignmentWeekdayName(date)} ${String(Number(String(date).slice(8,10))).padStart(2,'0')}`;
+      let blockCol=-1, lastUsed=2;
+      for(let c=3;c<Math.max(ws['!ref']?XLSX.utils.decode_range(ws['!ref']).e.c+1:3,4);c+=5){
+        const val=String(rows[start]?.[c]||'').trim().toUpperCase();
+        const dayMatch=val.match(/(\d{1,2})$/); if(dayMatch && Number(dayMatch[1])===Number(dayNum)){blockCol=c;break;}
+        if(val)lastUsed=c;
+      }
+      if(blockCol<0){blockCol=lastUsed+5; if(blockCol<3)blockCol=3;}
+      const headers=['CODIGO','ARTICULO',' PERSONALES','CADA HORA','MAQUINA'];
+      const writeCell=(r,c,v)=>{const addr=XLSX.utils.encode_cell({r,c}),prev=c>=8?ws[XLSX.utils.encode_cell({r,c:c-5})]:null;const cell=v==null||v===''?{t:'s',v:''}:(typeof v==='number'?{t:'n',v}:{t:'s',v:String(v)});if(prev&&prev.s)cell.s=JSON.parse(JSON.stringify(prev.s));ws[addr]=cell;};
+      writeCell(start,blockCol,dayLabel);
+      for(let j=0;j<5;j++)writeCell(start+1,blockCol+j,headers[j]);
+      const grouped=new Map();
+      records.forEach(record=>(record.machineIds||[]).forEach(machineId=>{
+        const art=(record.machineArticles||{})[machineId]||{}, operators=assignmentOperatorsForMachine(record,machineId);
+        operators.forEach(op=>{const key=String(op.code||op.name||'').trim().toLowerCase();if(!key)return;if(!grouped.has(key))grouped.set(key,{name:op.name,code:op.code,items:[]});grouped.get(key).items.push([art.codArticulo||'',art.referencia||'',art.personalTurno??'',art.personalHora??'',String(machineId)]);});
+      }));
+      const rowByKey=new Map();
+      for(let r=start+2;r<end;r++){
+        const name=String(rows[r]?.[0]||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' '), code=String(rows[r]?.[1]||'').trim().toLowerCase();
+        if(name)rowByKey.set(`n:${name}`,r); if(code && !code.startsWith('='))rowByKey.set(`c:${code}`,r);
+      }
+      let updated=0,missing=[];
+      grouped.forEach(person=>{
+        const normalizedName=String(person.name||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');const row=rowByKey.get(`c:${String(person.code||'').trim().toLowerCase()}`) ?? rowByKey.get(`n:${normalizedName}`);
+        if(row==null){missing.push(person.name||person.code);return;}
+        for(let j=0;j<5;j++)writeCell(row,blockCol+j,person.items.map(item=>item[j]).filter(v=>v!==''&&v!=null).join(' / ')); updated++;
+      });
+      // Asegura el bloque combinado del encabezado del día.
+      ws['!merges']=ws['!merges']||[];
+      const hasMerge=ws['!merges'].some(m=>m.s.r===start&&m.s.c===blockCol&&m.e.r===start&&m.e.c===blockCol+4);
+      if(!hasMerge)ws['!merges'].push({s:{r:start,c:blockCol},e:{r:start,c:blockCol+4}});
+      ws['!cols']=ws['!cols']||[];for(let j=0;j<5;j++){if(!ws['!cols'][blockCol+j])ws['!cols'][blockCol+j]=blockCol>=8&&ws['!cols'][blockCol-5+j]?JSON.parse(JSON.stringify(ws['!cols'][blockCol-5+j])):{wch:[14,30,15,15,16][j]};}
+      const existingRange=XLSX.utils.decode_range(ws['!ref']||'A1');
+      ws['!ref']=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(existingRange.e.r,end-1,start+1),c:Math.max(blockCol+4,existingRange.e.c)}});
+      return {sheetName,updated,missing,blockCol};
+    }
+    function assignmentWorkbookBlob(){return new Blob([XLSX.write(assignmentTemplateWorkbook,{bookType:'xlsx',type:'array',cellStyles:true})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});}
+    async function syncAssignmentWorkbookToCloud(date,shift,records){
+      if(!assignmentTemplateWorkbook||assignmentTemplateShift!==shift||!cloudReady||!cloudStorage||!isAdminUser()||assignmentTemplateBusy)return;
+      assignmentTemplateBusy=true;
+      try{
+        const result=applyAssignmentRecordsToWorkbook(assignmentTemplateWorkbook,date,shift,records);
+        const blob=assignmentWorkbookBlob(); await cloudStorage.ref(assignmentTemplatePath||assignmentTemplateStoragePath(shift)).put(blob,{contentType:blob.type});
+        await cloudDb.collection('injectionProData').doc(`assignmentTemplate_${assignmentShiftNumber(shift)}`).set({path:assignmentTemplatePath||assignmentTemplateStoragePath(shift),fileName:assignmentTemplateName||`${shift}.xlsx`,sheetName:result.sheetName,shift,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+        assignmentTemplateStatus(`Excel actualizado automáticamente · ${result.sheetName} · ${date} · ${result.updated} operarios registrados${result.missing.length?` · no encontrados: ${result.missing.join(', ')}`:''}.`);
+      }catch(err){console.error(err);assignmentTemplateStatus('No se pudo actualizar el Excel en la nube: '+(err.message||'error'),true);}
+      finally{assignmentTemplateBusy=false;}
+    }
+    function scheduleAssignmentWorkbookSync(){
+      if(assignmentTemplateSyncTimer)clearTimeout(assignmentTemplateSyncTimer);
+      assignmentTemplateSyncTimer=setTimeout(async()=>{
+        const latest=[...assignmentData.records].sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')))[0];
+        if(!latest||!latest.date||!latest.shift)return;
+        if(!assignmentTemplateWorkbook||assignmentTemplateShift!==latest.shift) await loadAssignmentTemplateForSelection(true,latest.shift);
+        if(!assignmentTemplateWorkbook||assignmentTemplateShift!==latest.shift)return;
+        const records=assignmentData.records.filter(r=>r.date===latest.date&&r.shift===latest.shift);
+        syncAssignmentWorkbookToCloud(latest.date,latest.shift,records);
+      },900);
+    }
+    function downloadAssignmentTemplateWorkbook(){
+      if(!assignmentTemplateWorkbook){showToast('Primero carga o recupera el Excel del turno.','error');return;}
+      const shift=assignmentTemplateShift||'Turno'; const date=document.getElementById('assign-date')?.value||assignmentToday();
+      XLSX.writeFile(assignmentTemplateWorkbook,`FORMATO_ACTUALIZADO_${shift.replace(/\s+/g,'_')}_${date}.xlsx`);
+      showToast('Descarga del Excel actualizado iniciada.');
+    }
     function persistAssignmentData(){
       const raw=JSON.stringify(assignmentData);
       localStorage.setItem('inj_assignment_data',raw);
       cloudSetItem('inj_assignment_data',raw);
+      scheduleAssignmentWorkbookSync();
     }
     function saveMachineProgram(){
       if(!isAdminUser()){showToast('Solo el coordinador autorizado puede programar máquinas.','error');return;}
@@ -2954,73 +3094,16 @@
       });
       renderAssignmentHistory();
     }
-    function exportAssignmentTemplateExcel(){
-      if(typeof XLSX==='undefined'){showToast('No se pudo cargar el módulo de Excel. Verifica tu conexión.','error');return;}
-      const day=document.getElementById('assignment-filter-day')?.value || '';
-      const shift=document.getElementById('assignment-filter-shift')?.value || '';
-      if(!day || !shift){showToast('Selecciona una fecha y un turno para generar la plantilla.','error');return;}
-      const rows=assignmentData.records.filter(r=>String(r.date||'')===day && String(r.shift||'')===shift);
-      if(!rows.length){showToast('Todavía no hay operarios asignados para esa fecha y turno.','error');return;}
-
-      // Una fila por operario, con las cinco columnas del formato diario original.
-      const byCode=new Map();
-      rows.forEach(record=>(record.machineIds||[]).forEach(machineId=>{
-        const operators=assignmentOperatorsForMachine(record,machineId);
-        const art=(record.machineArticles||{})[machineId]||{};
-        operators.forEach(op=>{
-          const code=String(op.code||'').trim();
-          const name=String(op.name||'').trim();
-          const key=(code||name).toLowerCase();
-          if(!key)return;
-          if(!byCode.has(key))byCode.set(key,{name,code,items:[]});
-          byCode.get(key).items.push({
-            code:art.codArticulo||'', article:art.referencia||'',
-            personal:art.personalTurno==null?'':Number(art.personalTurno),
-            hour:art.personalHora==null?'':Number(art.personalHora), machine:String(machineId)
-          });
-        });
-      }));
-
-      // Mantiene el orden del catálogo de operarios cargado en INJECTION PRO.
-      const ordered=[]; const added=new Set();
-      (staffList||[]).forEach(entry=>{
-        const person=getStaffCodeAndName(entry); const key=String(person.code||'').toLowerCase();
-        if(key && byCode.has(key) && !added.has(key)){ordered.push(byCode.get(key));added.add(key);}
-      });
-      byCode.forEach((person,key)=>{if(!added.has(key))ordered.push(person);});
-
-      const dateObj=new Date(day+'T12:00:00');
-      const weekday=dateObj.toLocaleDateString('es-CO',{weekday:'long'}).toLocaleUpperCase('es-CO');
-      const dayNumber=dateObj.toLocaleDateString('es-CO',{day:'2-digit'});
-      const title=`${weekday} ${dayNumber}`;
-      const aoa=[
-        ['OPERARIOS','CODIGOS','RELEVOS',title,null,null,null,null],
-        [null,null,null,'CODIGO','ARTICULO',' PERSONALES','CADA HORA','MAQUINA']
-      ];
-      ordered.forEach(person=>{
-        const items=person.items;
-        const join=(field)=>items.map(x=>x[field]).filter(v=>v!=='' && v!=null).join(' / ');
-        aoa.push([person.name,person.code,'',join('code'),join('article'),join('personal'),join('hour'),join('machine')]);
-      });
-      const ws=XLSX.utils.aoa_to_sheet(aoa);
-      ws['!merges']=[{s:{r:0,c:0},e:{r:1,c:0}},{s:{r:0,c:1},e:{r:1,c:1}},{s:{r:0,c:2},e:{r:1,c:2}},{s:{r:0,c:3},e:{r:0,c:7}}];
-      ws['!cols']=[{wch:34},{wch:12},{wch:12},{wch:14},{wch:38},{wch:15},{wch:15},{wch:16}];
-      ws['!rows']=[{hpt:30},{hpt:24}];
-      const border={top:{style:'thin',color:{rgb:'808080'}},bottom:{style:'thin',color:{rgb:'808080'}},left:{style:'thin',color:{rgb:'808080'}},right:{style:'thin',color:{rgb:'808080'}}};
-      for(let r=0;r<2;r++)for(let c=0;c<8;c++){
-        const cell=ws[XLSX.utils.encode_cell({r,c})]; if(!cell)continue;
-        cell.s={font:{bold:true,color:{rgb:'FFFFFF'}},fill:{fgColor:{rgb:r===0?'1F4E78':'4472C4'}},alignment:{horizontal:'center',vertical:'center',wrapText:true},border};
-      }
-      for(let r=2;r<aoa.length;r++)for(let c=0;c<8;c++){
-        const cell=ws[XLSX.utils.encode_cell({r,c})]; if(cell)cell.s={border,alignment:{vertical:'center',wrapText:true},...(c<3?{font:{bold:c===0}}:{})};
-      }
-      ws['!autofilter']={ref:`A2:H${Math.max(2,aoa.length)}`};
-      ws['!freeze']={xSplit:3,ySplit:2};
-      const wb=XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb,ws,'DISTRIBUCION T3');
-      const safeShift=shift.replace(/[^a-zA-Z0-9]+/g,'_');
-      XLSX.writeFile(wb,`DISTRIBUCION_${safeShift}_${day}.xlsx`);
-      showToast('Archivo Excel generado con las cinco columnas de tu plantilla.');
+    async function exportAssignmentTemplateExcel(){
+      const day=document.getElementById('assignment-filter-day')?.value || document.getElementById('assign-date')?.value || assignmentToday();
+      const shift=document.getElementById('assignment-filter-shift')?.value || document.getElementById('assign-shift')?.value || '';
+      if(!shift){showToast('Selecciona un turno para descargar el formato.','error');return;}
+      if(!assignmentTemplateWorkbook || assignmentTemplateShift!==shift) await loadAssignmentTemplateForSelection(true,shift);
+      if(!assignmentTemplateWorkbook || assignmentTemplateShift!==shift){showToast('Carga primero el Excel maestro de este turno.','error');return;}
+      const records=assignmentData.records.filter(r=>String(r.date||'')===day&&String(r.shift||'')===shift);
+      if(!records.length){showToast('No hay asignaciones registradas para esa fecha y turno.','error');return;}
+      try{const result=applyAssignmentRecordsToWorkbook(assignmentTemplateWorkbook,day,shift,records);XLSX.writeFile(assignmentTemplateWorkbook,`FORMATO_ACTUALIZADO_${shift.replace(/\s+/g,'_')}_${day}.xlsx`);assignmentTemplateStatus(`Archivo descargado · ${result.sheetName} · ${result.updated} operarios actualizados${result.missing.length?` · no encontrados: ${result.missing.join(', ')}`:''}.`);showToast('Descarga del formato acumulado iniciada.');}
+      catch(err){showToast(err.message||'No se pudo actualizar el formato.','error');}
     }
 
     function exportAssignmentHistoryExcel(){
@@ -3154,7 +3237,7 @@
 
     // --- SINCRONIZACIÓN EN LA NUBE (Firebase Auth + Firestore) ---
     const CLOUD_DATA_KEYS = ['inj_staff','inj_machines','inj_articles_master','inj_current_plant','inj_history_logs','inj_assignment_data'];
-    let cloudDb = null, cloudAuth = null, cloudUnsubscribers = [], cloudApplyingRemote = false, cloudReady = false, cloudReloadTimer = null;
+    let cloudDb = null, cloudAuth = null, cloudStorage = null, cloudUnsubscribers = [], cloudApplyingRemote = false, cloudReady = false, cloudReloadTimer = null;
     function cloudStatus(message, error=false) {
       const el=document.getElementById('cloud-sync-status');
       if(el){el.textContent='Estado: '+message; el.className='text-xs font-semibold '+(error?'text-rose-600':'text-emerald-600');}
@@ -3195,7 +3278,7 @@
         const config=JSON.parse(configText);
         localStorage.setItem('inj_firebase_config',configText);
         if(!firebase.apps.length) firebase.initializeApp(config);
-        cloudAuth=firebase.auth(); cloudDb=firebase.firestore();
+        cloudAuth=firebase.auth(); cloudDb=firebase.firestore(); cloudStorage=firebase.storage();
         cloudStatus('conectando…');
         await cloudAuth.signInWithEmailAndPassword(email,password);
         currentUserRole = cloudAuth.currentUser && cloudAuth.currentUser.uid === ADMIN_UID ? 'admin' : 'viewer';
@@ -3227,6 +3310,7 @@
           cloudUnsubscribers.push(unsub);
         });
         cloudStatus('conectado · datos compartidos activos');
+        setTimeout(()=>loadAssignmentTemplateForSelection(),250);
         showToast('Sincronización en la nube activada.');
         return true;
       } catch(e) {
