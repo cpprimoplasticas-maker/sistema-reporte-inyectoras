@@ -461,7 +461,7 @@
       <section class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
         <div class="flex items-center gap-3"><div class="w-11 h-11 rounded-xl bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 flex items-center justify-center"><i class="fa-solid fa-id-card text-xl"></i></div><div><h2 class="font-black">Pantalla del operario</h2><p class="text-xs text-slate-500">Ingresa tu código para recibir aleatoriamente las máquinas programadas.</p></div></div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="text-xs font-semibold">Fecha de asignación<input id="operator-assign-date" type="date" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"></label><label class="text-xs font-semibold">Turno<select id="operator-assign-shift" class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-600 p-2.5 bg-white dark:bg-slate-900"><option value="Turno 1">Turno 1</option><option value="Turno 2">Turno 2</option><option value="Turno 3">Turno 3</option><option value="Turno 4">Turno 4</option><option value="Turno 5">Turno 5</option></select></label></div>
-        <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end"><label class="text-xs font-semibold">Código del operario<input id="assignment-operator-code" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej. 213" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-600 p-3 bg-white dark:bg-slate-900 text-lg font-bold tracking-wider" onkeydown="if(event.key==='Enter') assignMachinesToOperator()"></label><button onclick="assignMachinesToOperator()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl"><i class="fa-solid fa-dice mr-2"></i>Asignar mis máquinas</button></div>
+        <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end"><label class="text-xs font-semibold">Código del operario<input id="assignment-operator-code" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej. 213" class="mt-1 w-full rounded-xl border border-slate-300 dark:border-slate-600 p-3 bg-white dark:bg-slate-900 text-lg font-bold tracking-wider" oninput="validateOperatorCodeInRotation()" onkeydown="if(event.key==='Enter') assignMachinesToOperator()"></label><button onclick="assignMachinesToOperator()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl"><i class="fa-solid fa-dice mr-2"></i>Asignar mis máquinas</button></div>
         <div id="assignment-result" class="hidden rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-4"></div>
       </section>
 
@@ -2759,7 +2759,7 @@
       const grouped=new Map();
       records.forEach(record=>(record.machineIds||[]).forEach(machineId=>{
         const art=(record.machineArticles||{})[machineId]||{}, operators=assignmentOperatorsForMachine(record,machineId);
-        operators.forEach(op=>{const key=String(op.code||op.name||'').trim().toLowerCase();if(!key)return;if(!grouped.has(key))grouped.set(key,{name:op.name,code:op.code,items:[]});grouped.get(key).items.push([art.codArticulo||'',art.referencia||'',art.personalTurno??'',art.personalHora??'',String(machineId)]);});
+        operators.forEach(op=>{const key=String(op.code||op.name||'').trim().toLowerCase();if(!key)return;if(!grouped.has(key))grouped.set(key,{name:op.name,code:op.code,items:[]});const roundLabel=value=>(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))?'':Math.round(Number(value));grouped.get(key).items.push([art.codArticulo||'',art.referencia||'',roundLabel(art.personalTurno),roundLabel(art.personalHora),String(machineId)]);});
       }));
       const rowByKey=new Map();
       for(let r=start+2;r<end;r++){
@@ -2854,11 +2854,60 @@
       const article=(record.machineArticles||{})[machineId]||{};
       return Math.max(0,machineOperatorCapacity(machineId,article)-assignmentOperatorsForMachine(record,machineId).length);
     }
-    function assignMachinesToOperator(){
+    function getAssignmentRotationPeople(shift,date){
+      if(!assignmentTemplateWorkbook||assignmentTemplateShift!==shift)return null;
+      const sheetName=findAssignmentTemplateSheet(assignmentTemplateWorkbook,date,shift);
+      if(!sheetName)return [];
+      const ws=assignmentTemplateWorkbook.Sheets[sheetName];
+      const section=assignmentTemplateSection(ws,shift);
+      if(!section)return [];
+      const people=[];
+      for(let r=section.start+2;r<section.end;r++){
+        const row=section.rows[r]||[];
+        const name=String(row[0]??'').trim();
+        const code=String(row[1]??'').trim();
+        if(name&&code&&!code.startsWith('='))people.push({name,code:code.replace(/\.0$/,'')});
+      }
+      return people;
+    }
+    async function validateOperatorCodeInRotation(){
+      const input=document.getElementById('assignment-operator-code');
+      const result=document.getElementById('assignment-result');
+      if(!input||!result)return;
+      const code=String(input.value||'').trim();
+      result.classList.add('hidden'); result.innerHTML=''; input.setCustomValidity('');
+      if(!code)return;
+      const date=document.getElementById('operator-assign-date')?.value||assignmentToday();
+      const shift=document.getElementById('operator-assign-shift')?.value||'Turno 1';
+      if(!assignmentTemplateWorkbook||assignmentTemplateShift!==shift){
+        await loadAssignmentTemplateForSelection(true,shift);
+      }
+      const people=getAssignmentRotationPeople(shift,date);
+      if(people===null){
+        result.classList.remove('hidden');
+        result.innerHTML='<p class="text-amber-700 font-bold">No se ha cargado la rotación de este turno. Solicita al coordinador que cargue el Excel antes de ingresar tu código.</p>';
+        input.setCustomValidity('No se ha cargado la rotación de este turno.');
+        return false;
+      }
+      const person=people.find(p=>p.code.toLowerCase()===code.toLowerCase());
+      if(!person){
+        result.classList.remove('hidden');
+        result.innerHTML='<p class="text-rose-700 font-bold"><i class="fa-solid fa-circle-exclamation mr-1"></i>Código no aparece en la rotación cargada por el coordinador. Verifica tu código o consulta al coordinador.</p>';
+        input.setCustomValidity('Este código no aparece en la rotación cargada.');
+        return false;
+      }
+      input.setCustomValidity('');
+      result.classList.remove('hidden');
+      result.innerHTML=`<p class="text-emerald-700 font-bold"><i class="fa-solid fa-circle-check mr-1"></i>${escapeQuick(person.name)} · Código válido en la rotación.</p>`;
+      return true;
+    }
+    async function assignMachinesToOperator(){
       const code=document.getElementById('assignment-operator-code').value.trim();
       const result=document.getElementById('assignment-result');
       result.classList.remove('hidden');
       if(!code){result.innerHTML='<p class="text-rose-700 font-bold">Ingresa tu código de operario.</p>';return;}
+      const rotationValid=await validateOperatorCodeInRotation();
+      if(!rotationValid)return;
       const staff=staffList.map(getStaffCodeAndName).find(p=>p.code.toLowerCase()===code.toLowerCase());
       if(!staff){result.innerHTML='<p class="text-rose-700 font-bold">Código no encontrado. Verifica con el coordinador.</p>';return;}
       const date=document.getElementById('operator-assign-date').value || assignmentToday();
@@ -3147,8 +3196,8 @@
             'Código artículo':art.codArticulo || '',
             'Referencia del artículo':art.referencia || '',
             'Código molde':art.codMolde || '',
-            'Personal rótulo por turno':art.personalTurno ?? '',
-            'Personal rótulo por hora':art.personalHora ?? '',
+            'Personal rótulo por turno':art.personalTurno==null?'':Math.round(Number(art.personalTurno)),
+            'Personal rótulo por hora':art.personalHora==null?'':Math.round(Number(art.personalHora)),
             'Ciclo base (seg.)':art.cicloBase ?? '',
             'Cavidades':art.cavidades ?? '',
             'Unidad de empaque':art.unidadEmpaque ?? '',
