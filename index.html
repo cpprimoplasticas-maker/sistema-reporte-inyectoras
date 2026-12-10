@@ -2751,7 +2751,7 @@
         if(cloudReady&&cloudDb&&isAdminUser()){
           assignmentTemplateStatus('Guardando Excel en Firestore…');
           await saveAssignmentWorkbookToFirestore(shift,wb,file.name,sheetName,assignmentMonthName(date));
-          assignmentTemplateStatus(`Archivo cargado y guardado en Firestore: ${file.name} · hoja ${sheetName} · ${staffCount} filas de personal.`);showToast('Excel guardado en la nube sin Firebase Storage.');
+          assignmentTemplateStatus(`Última rotación cargada y guardada: ${file.name} · hoja ${sheetName} · ${staffCount} operarios disponibles para asignación.`);showToast('Excel guardado en la nube sin Firebase Storage.');
         }else{assignmentTemplateStatus(`Archivo cargado en este equipo: ${file.name} · hoja ${sheetName}. Conecta la sesión administradora para compartirlo.`,true);showToast('Excel cargado en este equipo.');}
         renderAssignmentHistory();
       }catch(err){console.error(err);assignmentTemplateStatus(err.message||'No se pudo cargar el Excel.',true);showToast(err.message||'No se pudo cargar el Excel.','error');}finally{event.target.value='';}
@@ -2801,7 +2801,25 @@
       grouped.forEach(person=>{
         const normalizedName=String(person.name||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');const row=rowByKey.get(`c:${String(person.code||'').trim().toLowerCase()}`) ?? rowByKey.get(`n:${normalizedName}`);
         if(row==null){missing.push(person.name||person.code);return;}
-        for(let j=0;j<5;j++)writeCell(row,blockCol+j,person.items.map(item=>item[j]).filter(v=>v!==''&&v!=null).join(' / ')); updated++;
+        // En la plantilla del usuario, ARTICULO, PERSONALES y CADA HORA
+        // contienen fórmulas que consultan el código del artículo. Se conservan.
+        // Solo se escriben los datos de entrada: código del artículo y máquina.
+        const single=person.items.length===1;
+        if(single){
+          writeCell(row,blockCol,person.items[0][0]);
+          writeCell(row,blockCol+4,person.items[0][4]);
+          // Si la plantilla no trae fórmula en alguna columna calculada, se completa
+          // con el valor calculado que ya tiene el registro de INJECTION PRO.
+          for(const j of [1,2,3]){
+            const addr=XLSX.utils.encode_cell({r:row,c:blockCol+j});
+            if(!ws[addr]||!ws[addr].f)writeCell(row,blockCol+j,person.items[0][j]);
+          }
+        }else{
+          // Para operarios con varias máquinas en el mismo día se conserva el detalle
+          // completo en texto, porque una sola fórmula no puede calcular varios códigos.
+          for(let j=0;j<5;j++)writeCell(row,blockCol+j,person.items.map(item=>item[j]).filter(v=>v!==''&&v!=null).join(' / '));
+        }
+        updated++;
       });
       // Asegura el bloque combinado del encabezado del día.
       ws['!merges']=ws['!merges']||[];
@@ -2940,10 +2958,12 @@
       if(!code){result.innerHTML='<p class="text-rose-700 font-bold">Ingresa tu código de operario.</p>';return;}
       const rotationValid=await validateOperatorCodeInRotation();
       if(!rotationValid)return;
-      const staff=staffList.map(getStaffCodeAndName).find(p=>p.code.toLowerCase()===code.toLowerCase());
-      if(!staff){result.innerHTML='<p class="text-rose-700 font-bold">Código no encontrado. Verifica con el coordinador.</p>';return;}
       const date=document.getElementById('operator-assign-date').value || assignmentToday();
       const shift=document.getElementById('operator-assign-shift').value;
+      // La última rotación cargada es la fuente oficial del personal y sus códigos.
+      // No dependemos de que el mismo operario también esté duplicado en el catálogo local.
+      const staff=getAssignmentRotationPeople(shift,date)?.find(p=>String(p.code).toLowerCase()===code.toLowerCase());
+      if(!staff){result.innerHTML='<p class="text-rose-700 font-bold">El código no aparece en la última rotación cargada. Verifica con el coordinador.</p>';return;}
       const key=assignmentShiftKey(date,shift);
       const program=assignmentData.programs[key];
       if(!program){result.innerHTML='<p class="text-rose-700 font-bold">Todavía no hay máquinas programadas para este turno.</p>';return;}
