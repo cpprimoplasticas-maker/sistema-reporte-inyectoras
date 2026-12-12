@@ -1632,6 +1632,12 @@
         staffList.map(s => `<option value="${s}">${s}</option>`).join('');
     }
 
+    function escapeHistoryText(value) {
+      return String(value ?? '').replace(/[&<>\"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+      }[char]));
+    }
+
     function renderHistorySection() {
       const tbody = document.getElementById('history-table-body');
       const fromDate = document.getElementById('hist-filter-from').value;
@@ -1692,7 +1698,9 @@
           <td class="p-3 text-slate-600 dark:text-slate-400">${log.codMolde || '--'} / ${log.codArticulo || '--'}</td>
           <td class="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">${log.presion || '--'}</td>
           <td class="p-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">${log.responsable || '--'}</td>
-          <td class="p-3 text-slate-500 max-w-xs truncate italic" title="${log.observaciones || ''}">${log.observaciones || 'Sin datos'}</td>
+          <td class="p-3 text-slate-500 align-top min-w-[280px] max-w-[520px] whitespace-normal">
+            <div class="whitespace-pre-wrap break-words leading-relaxed">${escapeHistoryText(log.observaciones || 'Sin datos')}</div>
+          </td>
           <td class="p-3 text-right space-x-1 whitespace-nowrap">
             <button onclick="restoreReportToCard('${log.id}')" title="Cargar este estado en la tarjeta de máquina" class="p-1.5 text-brand-600 hover:bg-brand-50 rounded-lg">
               <i class="fa-solid fa-arrow-rotate-left"></i>
