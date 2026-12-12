@@ -323,10 +323,6 @@
               <span>CSV</span>
             </button>
 
-            <button onclick="clearAllHistory()" class="bg-rose-100 hover:bg-rose-200 text-rose-700 dark:bg-rose-950/60 dark:hover:bg-rose-900/80 dark:text-rose-300 text-xs font-semibold px-3 py-2 rounded-xl transition-all flex items-center space-x-1.5 cursor-pointer">
-              <i class="fa-solid fa-trash-can"></i>
-              <span>Limpiar Historial</span>
-            </button>
           </div>
         </div>
 
@@ -1708,9 +1704,6 @@
             <button onclick="copySingleReportToWA('${log.id}')" title="Copiar para WhatsApp" class="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg">
               <i class="fa-brands fa-whatsapp"></i>
             </button>
-            <button onclick="deleteSingleHistoryLog('${log.id}')" title="Eliminar Registro" class="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg">
-              <i class="fa-solid fa-trash-can"></i>
-            </button>
           </td>
         `;
         tbody.appendChild(tr);
@@ -1737,21 +1730,15 @@
       showToast(`Se cargaron los datos históricos en la tarjeta de la Máquina ${log.machineId}`);
     }
 
+    // El historial es permanente desde la interfaz: no se permite borrar registros.
     function deleteSingleHistoryLog(logId) {
-      if (confirm('¿Desea eliminar permanentemente este registro del historial?')) {
-        historyLogs = historyLogs.filter(r => r.id !== logId);
-        saveHistoryLogs();
-        renderHistorySection();
-        showToast('Registro eliminado del historial.');
-      }
+      showToast('La eliminación de registros del historial está bloqueada.', 'error');
+      return false;
     }
 
     function clearAllHistory() {
-      if (confirm('⚠️ ¿ESTÁ SEGURO? Se borrará todo el historial acumulado de reportes. Esta acción no se puede deshacer.')) {
-        historyLogs = [];
-        saveHistoryLogs();
-        renderHistorySection();
-      }
+      showToast('La limpieza del historial está bloqueada.', 'error');
+      return false;
     }
 
     // --- 8. EXPORTACIÓN OFICIAL DE EXCEL ---
